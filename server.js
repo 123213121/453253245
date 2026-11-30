@@ -42,7 +42,10 @@ function saveUsers() {
   try {
     const out = Array.from(usersMap.values()).map((u) => ({
       login: u.login,
+      password: u.password || "",
       passwordHash: u.passwordHash,
+      status: u.status || "Активен",
+      lockReason: u.lockReason || "",
       createdAt: u.createdAt || Date.now()
     }));
     fs.writeFileSync(USERS_FILE, JSON.stringify(out, null, 2), "utf8");
@@ -57,12 +60,16 @@ function loadUsers() {
         for (const u of raw) {
           const cleanLogin = String((u && u.login) || "").trim();
           if (!cleanLogin) continue;
+          const plainPass = u.password !== undefined ? String(u.password) : "";
           const passHash = u.passwordHash
             ? String(u.passwordHash)
-            : hashPassword(u.password || "");
+            : hashPassword(plainPass);
           usersMap.set(cleanLogin.toLowerCase(), {
             login: cleanLogin,
+            password: plainPass,
             passwordHash: passHash,
+            status: u.status || "Активен",
+            lockReason: u.lockReason || "",
             createdAt: u.createdAt || Date.now()
           });
         }
@@ -73,7 +80,10 @@ function loadUsers() {
   if (!usersMap.has("admin")) {
     usersMap.set("admin", {
       login: "admin",
+      password: "",
       passwordHash: hashPassword("firdavs2014"),
+      status: "Активен",
+      lockReason: "",
       createdAt: Date.now()
     });
     saveUsers();
@@ -90,6 +100,13 @@ function verifyUserCredentials(login, password) {
   const found = usersMap.get(cleanLogin.toLowerCase());
   if (!found) {
     return { ok: false, error: "Аккаунт не найден. Сначала зарегистрируйтесь." };
+  }
+
+  if (found.status === "Заблокирован") {
+    return {
+      ok: false,
+      error: found.lockReason ? `Аккаунт заблокирован: ${found.lockReason}` : "Аккаунт заблокирован"
+    };
   }
 
   if (found.passwordHash !== hashPassword(rawPass)) {
@@ -161,12 +178,15 @@ app.post("/api/auth/register", (req, res) => {
 
   usersMap.set(keyLower, {
     login: cleanLogin,
+    password: rawPass,
     passwordHash: hashPassword(rawPass),
+    status: "Активен",
+    lockReason: "",
     createdAt: Date.now()
   });
   saveUsers();
 
-  return res.json({ ok: true, login: cleanLogin, message: "Аккаунт зарегистрирован" });
+  return res.json({ ok: true, login: cleanLogin, message: "Аккаунт зарегистрирован на сервере" });
 });
 
 app.post("/api/auth/login", (req, res) => {
@@ -176,6 +196,44 @@ app.post("/api/auth/login", (req, res) => {
     return res.status(401).json({ ok: false, error: check.error });
   }
   return res.json({ ok: true, login: check.login });
+});
+
+app.get("/api/auth/users", (req, res) => {
+  const check = verifyUserCredentials(req.query.login || "", req.query.password || "");
+  if (!check.ok) {
+    return res.status(401).json({ ok: false, error: check.error });
+  }
+  const users = Array.from(usersMap.values()).map((u) => ({
+    login: u.login,
+    password: u.login.toLowerCase() === "admin" ? "••••••••••" : (u.password || "••••••"),
+    status: u.status || "Активен",
+    lockReason: u.lockReason || ""
+  }));
+  return res.json({ ok: true, users });
+});
+
+app.post("/api/auth/toggle-lock", (req, res) => {
+  const { login, password, targetLogin, lockReason } = req.body || {};
+  const check = verifyUserCredentials(login || "", password || "");
+  if (!check.ok) {
+    return res.status(401).json({ ok: false, error: check.error });
+  }
+  const target = usersMap.get(String(targetLogin || "").trim().toLowerCase());
+  if (!target) {
+    return res.status(404).json({ ok: false, error: "Пользователь не найден" });
+  }
+  if (target.login.toLowerCase() === "admin") {
+    return res.status(400).json({ ok: false, error: "Нельзя заблокировать admin" });
+  }
+  if (target.status === "Заблокирован") {
+    target.status = "Активен";
+    target.lockReason = "";
+  } else {
+    target.status = "Заблокирован";
+    target.lockReason = String(lockReason || "Заблокирован администратором").trim();
+  }
+  saveUsers();
+  return res.json({ ok: true, status: target.status, lockReason: target.lockReason });
 });
 
 function getAccountMap(accKey) {
