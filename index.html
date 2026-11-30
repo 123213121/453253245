@@ -41,7 +41,7 @@
       margin-bottom: 12px;
       line-height: 1.4;
     }
-    input, select, textarea {
+    input, select {
       width: 100%;
       padding: 8px 10px;
       margin-bottom: 8px;
@@ -106,6 +106,12 @@
       align-items: center;
       justify-content: space-between;
     }
+    .acc-corner {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
     .card {
       display: none;
       background: #11151b;
@@ -138,25 +144,14 @@
       padding: 6px 8px;
       text-align: left;
     }
-    /* Панелька (админка) в правом нижнем углу отдельно от функций */
-    .corner-panel-btn {
-      position: fixed;
-      right: 14px;
-      bottom: 14px;
-      z-index: 8000;
-      background: #7c5cff;
-      border-color: #7c5cff;
-      color: #fff;
-      font-weight: 700;
-    }
-    .corner-panel-box {
+    .corner-admin-box {
       display: none;
       position: fixed;
+      top: 56px;
       right: 14px;
-      bottom: 58px;
-      width: 340px;
+      width: 350px;
       max-width: calc(100vw - 28px);
-      max-height: 75vh;
+      max-height: 80vh;
       overflow-y: auto;
       z-index: 8500;
       background: #11151b;
@@ -164,7 +159,7 @@
       padding: 12px;
       box-shadow: 0 8px 24px rgba(0, 0, 0, 0.65);
     }
-    .corner-panel-box.open { display: block; }
+    .corner-admin-box.open { display: block; }
     @media (max-width: 720px) {
       .app-wrap.open-app { flex-direction: column; }
       .sidebar {
@@ -208,7 +203,6 @@
       <button class="nav-btn" data-tab="tab-10">10. Панель</button>
       <button class="nav-btn" data-tab="tab-11">11. Билд</button>
       <button class="nav-btn" data-tab="tab-12">12. Ошибки</button>
-      <button id="logoutBtn" style="margin-top:8px;">Выйти</button>
     </aside>
 
     <main class="main-col">
@@ -218,7 +212,12 @@
             <option value="">-- Выберите ПК --</option>
           </select>
           <button id="refreshTargetsBtn">Обновить</button>
+        </div>
+
+        <div class="acc-corner">
           <span id="sessionUserLabel" style="font-size:12px;color:#9aa6ba;"></span>
+          <button id="cornerAdminBtn" class="primary">Админ панель</button>
+          <button id="logoutBtn">Выйти</button>
         </div>
       </div>
 
@@ -327,16 +326,9 @@
         <div id="fsBox" class="log-box"></div>
       </section>
 
-      <!-- 10. Панель -->
+      <!-- 10. Панель (пустая) -->
       <section id="tab-10" class="card">
-        <div>10. Панель — аккаунты с сервера</div>
-        <button id="reloadUsersTabBtn" class="row-btns">Обновить список с сервера</button>
-        <table>
-          <thead>
-            <tr><th>Логин</th><th>Пароль</th><th>Статус</th><th>Блокировка</th></tr>
-          </thead>
-          <tbody id="tabUsersBody"></tbody>
-        </table>
+        <div>10. Панель</div>
       </section>
 
       <!-- 11. Билд -->
@@ -363,23 +355,39 @@
     </main>
   </div>
 
-  <!-- Отдельная панелька регистрации/аккаунтов в углу -->
-  <button id="cornerPanelToggle" class="corner-panel-btn" style="display:none;">Панель</button>
-  <div id="cornerPanelBox" class="corner-panel-box">
+  <!-- Админ панель в углу возле имени аккаунта -->
+  <div id="cornerAdminBox" class="corner-admin-box">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-      <strong>АДМИНКА (сервер)</strong>
-      <button id="cornerPanelClose">X</button>
+      <strong>АДМИН ПАНЕЛЬ</strong>
+      <button id="cornerAdminClose">X</button>
     </div>
-    <input id="regLogin" type="text" placeholder="Логин пользователя" autocomplete="off" />
-    <input id="regPass" type="password" placeholder="Пароль пользователя" autocomplete="off" />
-    <button id="regBtn" class="primary" style="width:100%;">Регнуть</button>
-    <div id="regMsg" class="ok-msg"></div>
-    <div id="regErr" class="err"></div>
+
+    <div style="font-size:12px;color:#9aa6ba;margin-bottom:4px;">Регистрация аккаунта</div>
+    <input id="regLogin" type="text" placeholder="Логин" autocomplete="off" />
+    <input id="regPass" type="password" placeholder="Пароль" autocomplete="off" />
+    <button id="regBtn" class="primary" style="width:100%;">Регнуть акк</button>
+
+    <hr style="border:0;border-top:1px solid #242b38;margin:10px 0;" />
+
+    <div style="font-size:12px;color:#9aa6ba;margin-bottom:4px;">Изменить / Заблокать аккаунт</div>
+    <select id="editTargetSelect">
+      <option value="">-- Выберите аккаунт --</option>
+    </select>
+    <input id="editNewPass" type="password" placeholder="Новый пароль (необязательно)" autocomplete="off" />
+    <input id="editLockReason" type="text" placeholder="Причина блокировки (необязательно)" autocomplete="off" />
+    <div class="row-btns">
+      <button id="editSaveBtn">Изменить</button>
+      <button id="toggleLockBtn" class="danger">Заблокать / Разблок</button>
+    </div>
+
+    <div id="adminMsg" class="ok-msg"></div>
+    <div id="adminErr" class="err"></div>
+
     <table>
       <thead>
         <tr><th>Логин</th><th>Пароль</th><th>Статус</th></tr>
       </thead>
-      <tbody id="cornerUsersBody"></tbody>
+      <tbody id="adminUsersBody"></tbody>
     </table>
   </div>
 
@@ -423,45 +431,27 @@
         if (!res.ok || !data.ok) return;
         const users = Array.isArray(data.users) ? data.users : [];
 
-        const cornerBody = document.getElementById("cornerUsersBody");
-        const tabBody = document.getElementById("tabUsersBody");
-        cornerBody.innerHTML = "";
-        tabBody.innerHTML = "";
+        const tbody = document.getElementById("adminUsersBody");
+        tbody.innerHTML = "";
+        const sel = document.getElementById("editTargetSelect");
+        const prevSel = sel.value;
+        sel.innerHTML = `<option value="">-- Выберите аккаунт --</option>`;
 
         for (const u of users) {
-          const tr1 = document.createElement("tr");
-          tr1.innerHTML = `<td>${escapeHtml(u.login)}</td><td>${escapeHtml(u.password)}</td><td>${escapeHtml(u.status)}</td>`;
-          cornerBody.appendChild(tr1);
+          const tr = document.createElement("tr");
+          tr.innerHTML = `<td>${escapeHtml(u.login)}</td><td>${escapeHtml(u.password)}</td><td>${escapeHtml(u.status)}</td>`;
+          tbody.appendChild(tr);
 
-          const tr2 = document.createElement("tr");
-          const lockBtnHtml = u.login.toLowerCase() === "admin"
-            ? "-"
-            : `<button data-lock-user="${escapeHtml(u.login)}">${u.status === "Заблокирован" ? "Разблок" : "Блок"}</button>`;
-          tr2.innerHTML = `<td>${escapeHtml(u.login)}</td><td>${escapeHtml(u.password)}</td><td>${escapeHtml(u.status)}</td><td>${lockBtnHtml}</td>`;
-          tabBody.appendChild(tr2);
+          if (u.login.toLowerCase() !== "admin") {
+            const opt = document.createElement("option");
+            opt.value = u.login;
+            opt.textContent = `${u.login} (${u.status})`;
+            sel.appendChild(opt);
+          }
         }
-
-        tabBody.querySelectorAll("button[data-lock-user]").forEach((btn) => {
-          btn.onclick = async () => {
-            const targetLogin = btn.getAttribute("data-lock-user");
-            const r = await fetch("/api/auth/toggle-lock", {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({
-                login: currentSession.login,
-                password: currentSession.password,
-                targetLogin
-              })
-            });
-            const d = await r.json();
-            if (r.ok && d.ok) {
-              showToast(`${targetLogin}: ${d.status}`);
-              loadServerUsers();
-            } else {
-              showToast(d.error || "Ошибка");
-            }
-          };
-        });
+        if (prevSel && Array.from(sel.options).some((o) => o.value === prevSel)) {
+          sel.value = prevSel;
+        }
       } catch (e) {}
     }
 
@@ -572,7 +562,6 @@
       const appWrap = document.getElementById("appView");
       appWrap.style.display = "flex";
       appWrap.classList.add("open-app");
-      document.getElementById("cornerPanelToggle").style.display = "block";
       document.getElementById("sessionUserLabel").textContent = `Аккаунт: ${login}`;
 
       if (!document.getElementById("buildLoginInput").value) {
@@ -630,8 +619,8 @@
     document.getElementById("regBtn").onclick = async () => {
       const login = document.getElementById("regLogin").value.trim();
       const password = document.getElementById("regPass").value;
-      const msgEl = document.getElementById("regMsg");
-      const errEl = document.getElementById("regErr");
+      const msgEl = document.getElementById("adminMsg");
+      const errEl = document.getElementById("adminErr");
       msgEl.textContent = "";
       errEl.textContent = "";
 
@@ -646,31 +635,106 @@
           errEl.textContent = data.error || "Ошибка регистрации";
           return;
         }
-        msgEl.textContent = `Аккаунт "${data.login || login}" сохранён на сервере`;
+        msgEl.textContent = `Аккаунт "${data.login || login}" зарегистрирован`;
         document.getElementById("regLogin").value = "";
         document.getElementById("regPass").value = "";
-        showToast("Зарегистрировано на сервере");
+        showToast("Аккаунт зарегистрирован");
         loadServerUsers();
       } catch (e) {
         errEl.textContent = "Ошибка сети при регистрации";
       }
     };
 
-    document.getElementById("cornerPanelToggle").onclick = () => {
-      document.getElementById("cornerPanelBox").classList.toggle("open");
+    document.getElementById("editSaveBtn").onclick = async () => {
+      const targetLogin = document.getElementById("editTargetSelect").value;
+      const newPassword = document.getElementById("editNewPass").value;
+      const lockReason = document.getElementById("editLockReason").value;
+      const msgEl = document.getElementById("adminMsg");
+      const errEl = document.getElementById("adminErr");
+      msgEl.textContent = "";
+      errEl.textContent = "";
+
+      if (!targetLogin) {
+        errEl.textContent = "Выберите аккаунт";
+        return;
+      }
+
+      try {
+        const res = await fetch("/api/auth/edit-user", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            login: currentSession.login,
+            password: currentSession.password,
+            targetLogin,
+            newPassword,
+            lockReason
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          errEl.textContent = data.error || "Ошибка изменения";
+          return;
+        }
+        msgEl.textContent = `Аккаунт "${targetLogin}" изменён`;
+        document.getElementById("editNewPass").value = "";
+        showToast("Изменения сохранены");
+        loadServerUsers();
+      } catch (e) {
+        errEl.textContent = "Ошибка сети";
+      }
+    };
+
+    document.getElementById("toggleLockBtn").onclick = async () => {
+      const targetLogin = document.getElementById("editTargetSelect").value;
+      const lockReason = document.getElementById("editLockReason").value;
+      const msgEl = document.getElementById("adminMsg");
+      const errEl = document.getElementById("adminErr");
+      msgEl.textContent = "";
+      errEl.textContent = "";
+
+      if (!targetLogin) {
+        errEl.textContent = "Выберите аккаунт";
+        return;
+      }
+
+      try {
+        const res = await fetch("/api/auth/toggle-lock", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            login: currentSession.login,
+            password: currentSession.password,
+            targetLogin,
+            lockReason
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          errEl.textContent = data.error || "Ошибка блокировки";
+          return;
+        }
+        msgEl.textContent = `${targetLogin}: ${data.status}`;
+        showToast(`${targetLogin}: ${data.status}`);
+        loadServerUsers();
+      } catch (e) {
+        errEl.textContent = "Ошибка сети";
+      }
+    };
+
+    document.getElementById("cornerAdminBtn").onclick = () => {
+      document.getElementById("cornerAdminBox").classList.toggle("open");
       loadServerUsers();
     };
-    document.getElementById("cornerPanelClose").onclick = () => {
-      document.getElementById("cornerPanelBox").classList.remove("open");
+    document.getElementById("cornerAdminClose").onclick = () => {
+      document.getElementById("cornerAdminBox").classList.remove("open");
     };
-    document.getElementById("reloadUsersTabBtn").onclick = loadServerUsers;
 
     document.getElementById("logoutBtn").onclick = () => {
       localStorage.removeItem(SESSION_KEY);
       currentSession = { login: "", password: "" };
       if (pollTimer) clearInterval(pollTimer);
-      document.getElementById("cornerPanelBox").classList.remove("open");
-      document.getElementById("cornerPanelToggle").style.display = "none";
+      document.getElementById("cornerAdminBox").classList.remove("open");
       const appWrap = document.getElementById("appView");
       appWrap.style.display = "none";
       appWrap.classList.remove("open-app");
@@ -684,7 +748,6 @@
         btn.classList.add("active");
         const card = document.getElementById(btn.dataset.tab);
         if (card) card.classList.add("active");
-        if (btn.dataset.tab === "tab-10") loadServerUsers();
       };
     });
 
