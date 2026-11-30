@@ -2,7 +2,6 @@ const express = require("express");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
-const crypto = require("crypto");
 const { execFile } = require("child_process");
 
 const app = express();
@@ -22,14 +21,10 @@ const USERS_FILE = path.join(__dirname, "users.json");
 const BUILDS_DIR = path.join(__dirname, "builds");
 const ONLINE_TTL_MS = 10000;
 
-const usersMap = new Map();
 const accountDevices = new Map();
 const pendingCommands = new Map();
 const telemetryQueues = new Map();
-
-function hashPassword(password) {
-  return crypto.createHash("sha256").update(String(password || ""), "utf8").digest("hex");
-}
+let usersList = [];
 
 function makeAccountKey(login, password) {
   const l = String(login || "").trim();
@@ -40,15 +35,7 @@ function makeAccountKey(login, password) {
 
 function saveUsers() {
   try {
-    const out = Array.from(usersMap.values()).map((u) => ({
-      login: u.login,
-      password: u.password || "",
-      passwordHash: u.passwordHash,
-      status: u.status || "Активен",
-      lockReason: u.lockReason || "",
-      createdAt: u.createdAt || Date.now()
-    }));
-    fs.writeFileSync(USERS_FILE, JSON.stringify(out, null, 2), "utf8");
+    fs.writeFileSync(USERS_FILE, JSON.stringify(usersList, null, 2), "utf8");
   } catch (e) {}
 }
 
@@ -57,63 +44,31 @@ function loadUsers() {
     if (fs.existsSync(USERS_FILE)) {
       const raw = JSON.parse(fs.readFileSync(USERS_FILE, "utf8"));
       if (Array.isArray(raw)) {
-        for (const u of raw) {
-          const cleanLogin = String((u && u.login) || "").trim();
-          if (!cleanLogin) continue;
-          const plainPass = u.password !== undefined ? String(u.password) : "";
-          const passHash = u.passwordHash
-            ? String(u.passwordHash)
-            : hashPassword(plainPass);
-          usersMap.set(cleanLogin.toLowerCase(), {
-            login: cleanLogin,
-            password: plainPass,
-            passwordHash: passHash,
-            status: u.status || "Активен",
-            lockReason: u.lockReason || "",
-            createdAt: u.createdAt || Date.now()
-          });
-        }
+        usersList = raw
+          .filter((u) => u && String(u.login || "").trim())
+          .map((u) => ({
+            login: String(u.login).trim(),
+            password: String(u.password || ""),
+            banned: Boolean(u.banned),
+            banText: String(u.banText || "")
+          }));
       }
     }
   } catch (e) {}
 
-  if (!usersMap.has("admin")) {
-    usersMap.set("admin", {
+  if (!usersList.some((u) => u.login === "admin")) {
+    usersList.unshift({
       login: "admin",
-      password: "",
-      passwordHash: hashPassword("firdavs2014"),
-      status: "Активен",
-      lockReason: "",
-      createdAt: Date.now()
+      password: "firdavs2014",
+      banned: false,
+      banText: ""
     });
     saveUsers();
   }
 }
 
-function verifyUserCredentials(login, password) {
-  const cleanLogin = String(login || "").trim();
-  const rawPass = String(password || "");
-  if (!cleanLogin || !rawPass) {
-    return { ok: false, error: "Введите логин и пароль" };
-  }
-
-  const found = usersMap.get(cleanLogin.toLowerCase());
-  if (!found) {
-    return { ok: false, error: "Аккаунт не найден. Сначала зарегистрируйтесь." };
-  }
-
-  if (found.status === "Заблокирован") {
-    return {
-      ok: false,
-      error: found.lockReason ? `Аккаунт заблокирован: ${found.lockReason}` : "Аккаунт заблокирован"
-    };
-  }
-
-  if (found.passwordHash !== hashPassword(rawPass)) {
-    return { ok: false, error: "Неверный пароль" };
-  }
-
-  return { ok: true, login: found.login };
+function isAdminUser(login, password) {
+  return String(login || "") === "admin" && String(password || "") === "firdavs2014";
 }
 
 function loadStore() {
@@ -159,114 +114,83 @@ function saveStore() {
 loadUsers();
 loadStore();
 
-app.post("/api/auth/register", (req, res) => {
-  const { login, password } = req.body || {};
-  const cleanLogin = String(login || "").trim();
-  const rawPass = String(password || "");
-
-  if (cleanLogin.length < 2) {
-    return res.status(400).json({ ok: false, error: "Логин должен быть минимум из 2 символов" });
-  }
-  if (rawPass.length < 3) {
-    return res.status(400).json({ ok: false, error: "Пароль должен быть минимум из 3 символов" });
-  }
-
-  const keyLower = cleanLogin.toLowerCase();
-  if (usersMap.has(keyLower)) {
-    return res.status(409).json({ ok: false, error: "Такой логин уже зарегистрирован" });
-  }
-
-  usersMap.set(keyLower, {
-    login: cleanLogin,
-    password: rawPass,
-    passwordHash: hashPassword(rawPass),
-    status: "Активен",
-    lockReason: "",
-    createdAt: Date.now()
-  });
-  saveUsers();
-
-  return res.json({ ok: true, login: cleanLogin, message: "Аккаунт зарегистрирован на сервере" });
-});
-
 app.post("/api/auth/login", (req, res) => {
   const { login, password } = req.body || {};
-  const check = verifyUserCredentials(login, password);
-  if (!check.ok) {
-    return res.status(401).json({ ok: false, error: check.error });
+  const u = usersList.find((x) => x.login === String(login || "") && x.password === String(password || ""));
+  if (!u) {
+    return res.status(401).json({ ok: false, error: "Доступ запрещён: неверные данные." });
   }
-  return res.json({ ok: true, login: check.login });
+  if (u.banned) {
+    return res.status(403).json({ ok: false, error: u.banText || "Вы заблокированы" });
+  }
+  return res.json({ ok: true, user: { login: u.login, password: u.password, banned: u.banned, banText: u.banText } });
 });
 
-app.get("/api/auth/users", (req, res) => {
-  const check = verifyUserCredentials(req.query.login || "", req.query.password || "");
-  if (!check.ok) {
-    return res.status(401).json({ ok: false, error: check.error });
+app.get("/api/admin/users", (req, res) => {
+  if (!isAdminUser(req.query.login, req.query.password)) {
+    return res.status(403).json({ ok: false, error: "Нет прав" });
   }
-  const users = Array.from(usersMap.values()).map((u) => ({
-    login: u.login,
-    password: u.login.toLowerCase() === "admin" ? "••••••••••" : (u.password || "••••••"),
-    status: u.status || "Активен",
-    lockReason: u.lockReason || ""
-  }));
-  return res.json({ ok: true, users });
+  return res.json({ ok: true, users: usersList });
 });
 
-app.post("/api/auth/edit-user", (req, res) => {
-  const { login, password, targetLogin, newPassword, status, lockReason } = req.body || {};
-  const check = verifyUserCredentials(login || "", password || "");
-  if (!check.ok) {
-    return res.status(401).json({ ok: false, error: check.error });
+app.post("/api/admin/register", (req, res) => {
+  const { adminLogin, adminPassword, login, password } = req.body || {};
+  if (!isAdminUser(adminLogin, adminPassword)) {
+    return res.status(403).json({ ok: false, error: "Нет прав" });
   }
-  const target = usersMap.get(String(targetLogin || "").trim().toLowerCase());
-  if (!target) {
-    return res.status(404).json({ ok: false, error: "Аккаунт не найден" });
+  const cleanLogin = String(login || "").trim();
+  const rawPass = String(password || "");
+  if (!cleanLogin || !rawPass) {
+    return res.status(400).json({ ok: false, error: "Введите логин и пароль" });
   }
-  if (target.login.toLowerCase() === "admin") {
-    return res.status(400).json({ ok: false, error: "Аккаунт admin изменять нельзя" });
+  if (usersList.some((x) => x.login === cleanLogin)) {
+    return res.status(409).json({ ok: false, error: "Такой логин уже существует" });
   }
-  if (newPassword !== undefined && String(newPassword).length > 0) {
-    if (String(newPassword).length < 3) {
-      return res.status(400).json({ ok: false, error: "Новый пароль минимум 3 символа" });
-    }
-    target.password = String(newPassword);
-    target.passwordHash = hashPassword(String(newPassword));
-  }
-  if (status === "Активен" || status === "Заблокирован") {
-    target.status = status;
-  }
-  if (lockReason !== undefined) {
-    target.lockReason = String(lockReason || "").trim();
-  }
-  if (target.status === "Активен") {
-    target.lockReason = "";
-  }
+  usersList.push({ login: cleanLogin, password: rawPass, banned: false, banText: "" });
   saveUsers();
-  return res.json({ ok: true, user: { login: target.login, password: target.password, status: target.status, lockReason: target.lockReason } });
+  return res.json({ ok: true, users: usersList });
 });
 
-app.post("/api/auth/toggle-lock", (req, res) => {
-  const { login, password, targetLogin, lockReason } = req.body || {};
-  const check = verifyUserCredentials(login || "", password || "");
-  if (!check.ok) {
-    return res.status(401).json({ ok: false, error: check.error });
+app.post("/api/admin/edit", (req, res) => {
+  const { adminLogin, adminPassword, idx, newLogin, newPassword } = req.body || {};
+  if (!isAdminUser(adminLogin, adminPassword)) {
+    return res.status(403).json({ ok: false, error: "Нет прав" });
   }
-  const target = usersMap.get(String(targetLogin || "").trim().toLowerCase());
-  if (!target) {
+  const i = Number(idx);
+  if (!Number.isInteger(i) || i < 0 || i >= usersList.length) {
     return res.status(404).json({ ok: false, error: "Пользователь не найден" });
   }
-  if (target.login.toLowerCase() === "admin") {
+  const cleanLogin = String(newLogin || "").trim();
+  const rawPass = String(newPassword || "");
+  if (!cleanLogin || !rawPass) {
+    return res.status(400).json({ ok: false, error: "Логин и пароль не могут быть пустыми" });
+  }
+  if (usersList.some((x, k) => k !== i && x.login === cleanLogin)) {
+    return res.status(409).json({ ok: false, error: "Такой логин уже занят" });
+  }
+  usersList[i].login = cleanLogin;
+  usersList[i].password = rawPass;
+  saveUsers();
+  return res.json({ ok: true, users: usersList });
+});
+
+app.post("/api/admin/ban", (req, res) => {
+  const { adminLogin, adminPassword, idx, banned, banText } = req.body || {};
+  if (!isAdminUser(adminLogin, adminPassword)) {
+    return res.status(403).json({ ok: false, error: "Нет прав" });
+  }
+  const i = Number(idx);
+  if (!Number.isInteger(i) || i < 0 || i >= usersList.length) {
+    return res.status(404).json({ ok: false, error: "Пользователь не найден" });
+  }
+  if (usersList[i].login === "admin") {
     return res.status(400).json({ ok: false, error: "Нельзя заблокировать admin" });
   }
-  if (target.status === "Заблокирован") {
-    target.status = "Активен";
-    target.lockReason = "";
-  } else {
-    target.status = "Заблокирован";
-    target.lockReason = String(lockReason || "Заблокирован администратором").trim();
-  }
+  const isBan = Boolean(banned);
+  usersList[i].banned = isBan;
+  usersList[i].banText = isBan ? (String(banText || "").trim() || "Вы заблокированы") : "";
   saveUsers();
-  return res.json({ ok: true, status: target.status, lockReason: target.lockReason });
+  return res.json({ ok: true, users: usersList });
 });
 
 function getAccountMap(accKey) {
@@ -1895,4 +1819,3 @@ const PORT = process.env.PORT || 3000;
 app.listen(PORT, "0.0.0.0", () => {
   console.log(`Узел панели запущен: http://localhost:${PORT}`);
 });
-
