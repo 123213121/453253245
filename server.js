@@ -2,6 +2,7 @@ const express = require("express");
 const path = require("path");
 const fs = require("fs");
 const os = require("os");
+const crypto = require("crypto");
 const { execFile } = require("child_process");
 
 const app = express();
@@ -17,18 +18,83 @@ app.get("/", (req, res, next) => {
 });
 
 const STORE_FILE = path.join(__dirname, "account_devices.json");
+const USERS_FILE = path.join(__dirname, "users.json");
 const BUILDS_DIR = path.join(__dirname, "builds");
 const ONLINE_TTL_MS = 10000;
 
+const usersMap = new Map();
 const accountDevices = new Map();
 const pendingCommands = new Map();
 const telemetryQueues = new Map();
+
+function hashPassword(password) {
+  return crypto.createHash("sha256").update(String(password || ""), "utf8").digest("hex");
+}
 
 function makeAccountKey(login, password) {
   const l = String(login || "").trim();
   const p = String(password || "");
   if (!l) return "";
   return `${l}::${p}`;
+}
+
+function saveUsers() {
+  try {
+    const out = Array.from(usersMap.values()).map((u) => ({
+      login: u.login,
+      passwordHash: u.passwordHash,
+      createdAt: u.createdAt || Date.now()
+    }));
+    fs.writeFileSync(USERS_FILE, JSON.stringify(out, null, 2), "utf8");
+  } catch (e) {}
+}
+
+function loadUsers() {
+  try {
+    if (fs.existsSync(USERS_FILE)) {
+      const raw = JSON.parse(fs.readFileSync(USERS_FILE, "utf8"));
+      if (Array.isArray(raw)) {
+        for (const u of raw) {
+          const cleanLogin = String(u && u.login || "").trim();
+          if (!cleanLogin) continue;
+          const passHash = u.passwordHash
+            ? String(u.passwordHash)
+            : hashPassword(u.password || "");
+          usersMap.set(cleanLogin.toLowerCase(), {
+            login: cleanLogin,
+            passwordHash: passHash,
+            createdAt: u.createdAt || Date.now()
+          });
+        }
+      }
+    }
+  } catch (e) {}
+
+  if (!usersMap.has("admin")) {
+    usersMap.set("admin", {
+      login: "admin",
+      passwordHash: hashPassword("firdavs2014"),
+      createdAt: Date.now()
+    });
+    saveUsers();
+  }
+}
+
+function verifyUserCredentials(login, password) {
+  const cleanLogin = String(login || "").trim();
+  const rawPass = String(password || "");
+  if (!cleanLogin || !rawPass) return { ok: false, error: "Введите логин и пароль" };
+
+  const found = usersMap.get(cleanLogin.toLowerCase());
+  if (!found) {
+    return { ok: false, error: "Аккаунт не найден. Сначала зарегистрируйтесь." };
+  }
+
+  if (found.passwordHash !== hashPassword(rawPass)) {
+    return { ok: false, error: "Неверный пароль" };
+  }
+
+  return { ok: true, login: found.login };
 }
 
 function loadStore() {
@@ -71,7 +137,44 @@ function saveStore() {
   } catch (e) {}
 }
 
+loadUsers();
 loadStore();
+
+app.post("/api/auth/register", (req, res) => {
+  const { login, password } = req.body || {};
+  const cleanLogin = String(login || "").trim();
+  const rawPass = String(password || "");
+
+  if (cleanLogin.length < 2) {
+    return res.status(400).json({ ok: false, error: "Логин должен быть минимум из 2 символов" });
+  }
+  if (rawPass.length < 3) {
+    return res.status(400).json({ ok: false, error: "Пароль должен быть минимум из 3 символов" });
+  }
+
+  const keyLower = cleanLogin.toLowerCase();
+  if (usersMap.has(keyLower)) {
+    return res.status(409).json({ ok: false, error: "Такой логин уже зарегистрирован" });
+  }
+
+  usersMap.set(keyLower, {
+    login: cleanLogin,
+    passwordHash: hashPassword(rawPass),
+    createdAt: Date.now()
+  });
+  saveUsers();
+
+  return res.json({ ok: true, login: cleanLogin, message: "Аккаунт зарегистрирован" });
+});
+
+app.post("/api/auth/login", (req, res) => {
+  const { login, password } = req.body || {};
+  const check = verifyUserCredentials(login, password);
+  if (!check.ok) {
+    return res.status(401).json({ ok: false, error: check.error });
+  }
+  return res.json({ ok: true, login: check.login });
+});
 
 function getAccountMap(accKey) {
   if (!accountDevices.has(accKey)) {
