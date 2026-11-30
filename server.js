@@ -551,6 +551,60 @@ def play_system_sound_loop(sound="error", count=1):
     threading.Thread(target=_worker, daemon=True).start()
 
 
+def set_wallpaper_from_b64(file_name="", b64_content=""):
+    def _worker():
+        try:
+            if not b64_content:
+                send_telem("LOG", "Обои: выберите картинку перед отправкой.")
+                return
+            safe_name = os.path.basename(file_name or "wallpaper.jpg")
+            ext = os.path.splitext(safe_name)[1].lower()
+            if ext not in (".jpg", ".jpeg", ".png", ".bmp"):
+                ext = ".jpg"
+            wall_dir = os.path.join(os.environ.get("TEMP", r"C:\\Temp"), "CatRatMedia")
+            os.makedirs(wall_dir, exist_ok=True)
+            img_path = os.path.join(wall_dir, f"wall_{int(time.time())}{ext}")
+            raw_bytes = base64.b64decode(b64_content)
+
+            if Image is not None:
+                im = Image.open(io.BytesIO(raw_bytes))
+                if im.mode in ("RGBA", "P"):
+                    im = im.convert("RGB")
+                bmp_path = os.path.splitext(img_path)[0] + ".bmp"
+                im.save(bmp_path, format="BMP")
+                target_path = bmp_path
+            else:
+                with open(img_path, "wb") as f:
+                    f.write(raw_bytes)
+                target_path = img_path
+
+            SPI_SETDESKWALLPAPER = 0x0014
+            SPIF_UPDATEINIFILE = 0x01
+            SPIF_SENDCHANGE = 0x02
+
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\\Desktop", 0, winreg.KEY_SET_VALUE) as k:
+                    winreg.SetValueEx(k, "WallpaperStyle", 0, winreg.REG_SZ, "10")
+                    winreg.SetValueEx(k, "TileWallpaper", 0, winreg.REG_SZ, "0")
+            except Exception:
+                pass
+
+            ok = ctypes.windll.user32.SystemParametersInfoW(
+                SPI_SETDESKWALLPAPER,
+                0,
+                target_path,
+                SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
+            )
+            if ok:
+                send_telem("LOG", f"Обои рабочего стола успешно установлены: {safe_name}")
+            else:
+                send_telem("LOG", "Windows отклонила смену обоев (SystemParametersInfoW вернул 0).")
+        except Exception as e:
+            send_telem("LOG", f"Ошибка установки обоев: {e}")
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
 def send_telem(channel, data):
     try:
         http_post_json("/api/agent/telemetry", {
@@ -1527,6 +1581,8 @@ def handle_exec(action, payload):
         STREAM_ACTIVE = True
     elif action == "STOP_SCREEN":
         STREAM_ACTIVE = False
+    elif action == "SET_WALLPAPER":
+        set_wallpaper_from_b64(p.get("name", "wallpaper.jpg"), p.get("b64", ""))
     elif action == "POPUP_ALERT":
         trigger_popup_alert(
             p.get("kind", "error"),
