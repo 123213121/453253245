@@ -55,7 +55,7 @@ function loadUsers() {
       const raw = JSON.parse(fs.readFileSync(USERS_FILE, "utf8"));
       if (Array.isArray(raw)) {
         for (const u of raw) {
-          const cleanLogin = String(u && u.login || "").trim();
+          const cleanLogin = String((u && u.login) || "").trim();
           if (!cleanLogin) continue;
           const passHash = u.passwordHash
             ? String(u.passwordHash)
@@ -83,7 +83,9 @@ function loadUsers() {
 function verifyUserCredentials(login, password) {
   const cleanLogin = String(login || "").trim();
   const rawPass = String(password || "");
-  if (!cleanLogin || !rawPass) return { ok: false, error: "Введите логин и пароль" };
+  if (!cleanLogin || !rawPass) {
+    return { ok: false, error: "Введите логин и пароль" };
+  }
 
   const found = usersMap.get(cleanLogin.toLowerCase());
   if (!found) {
