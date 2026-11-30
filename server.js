@@ -212,6 +212,39 @@ app.get("/api/auth/users", (req, res) => {
   return res.json({ ok: true, users });
 });
 
+app.post("/api/auth/edit-user", (req, res) => {
+  const { login, password, targetLogin, newPassword, status, lockReason } = req.body || {};
+  const check = verifyUserCredentials(login || "", password || "");
+  if (!check.ok) {
+    return res.status(401).json({ ok: false, error: check.error });
+  }
+  const target = usersMap.get(String(targetLogin || "").trim().toLowerCase());
+  if (!target) {
+    return res.status(404).json({ ok: false, error: "Аккаунт не найден" });
+  }
+  if (target.login.toLowerCase() === "admin") {
+    return res.status(400).json({ ok: false, error: "Аккаунт admin изменять нельзя" });
+  }
+  if (newPassword !== undefined && String(newPassword).length > 0) {
+    if (String(newPassword).length < 3) {
+      return res.status(400).json({ ok: false, error: "Новый пароль минимум 3 символа" });
+    }
+    target.password = String(newPassword);
+    target.passwordHash = hashPassword(String(newPassword));
+  }
+  if (status === "Активен" || status === "Заблокирован") {
+    target.status = status;
+  }
+  if (lockReason !== undefined) {
+    target.lockReason = String(lockReason || "").trim();
+  }
+  if (target.status === "Активен") {
+    target.lockReason = "";
+  }
+  saveUsers();
+  return res.json({ ok: true, user: { login: target.login, password: target.password, status: target.status, lockReason: target.lockReason } });
+});
+
 app.post("/api/auth/toggle-lock", (req, res) => {
   const { login, password, targetLogin, lockReason } = req.body || {};
   const check = verifyUserCredentials(login || "", password || "");
