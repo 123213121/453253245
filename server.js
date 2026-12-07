@@ -568,39 +568,247 @@ def set_wallpaper_from_b64(file_name="", b64_content=""):
 
             if Image is not None:
                 im = Image.open(io.BytesIO(raw_bytes))
-                if im.mode in ("RGBA", "P"):
+                if im.mode in ("RGBA", "P", "LA"):
                     im = im.convert("RGB")
                 bmp_path = os.path.splitext(img_path)[0] + ".bmp"
                 im.save(bmp_path, format="BMP")
-                target_path = bmp_path
+                target_path = os.path.abspath(bmp_path)
             else:
                 with open(img_path, "wb") as f:
                     f.write(raw_bytes)
-                target_path = img_path
-
-            SPI_SETDESKWALLPAPER = 0x0014
-            SPIF_UPDATEINIFILE = 0x01
-            SPIF_SENDCHANGE = 0x02
+                target_path = os.path.abspath(img_path)
 
             try:
                 with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Control Panel\\Desktop", 0, winreg.KEY_SET_VALUE) as k:
+                    winreg.SetValueEx(k, "Wallpaper", 0, winreg.REG_SZ, target_path)
                     winreg.SetValueEx(k, "WallpaperStyle", 0, winreg.REG_SZ, "10")
                     winreg.SetValueEx(k, "TileWallpaper", 0, winreg.REG_SZ, "0")
             except Exception:
                 pass
 
-            ok = ctypes.windll.user32.SystemParametersInfoW(
+            SPI_SETDESKWALLPAPER = 0x0014
+            SPIF_UPDATEINIFILE = 0x01
+            SPIF_SENDCHANGE = 0x02
+
+            user32 = ctypes.windll.user32
+            user32.SystemParametersInfoW.argtypes = [
+                ctypes.c_uint,
+                ctypes.c_uint,
+                ctypes.c_wchar_p,
+                ctypes.c_uint,
+            ]
+            user32.SystemParametersInfoW.restype = ctypes.c_int
+
+            ok = user32.SystemParametersInfoW(
                 SPI_SETDESKWALLPAPER,
                 0,
                 target_path,
                 SPIF_UPDATEINIFILE | SPIF_SENDCHANGE
             )
             if ok:
-                send_telem("LOG", f"Обои рабочего стола успешно установлены: {safe_name}")
+                send_telem("LOG", f"Обои рабочего стола установлены: {safe_name}")
             else:
-                send_telem("LOG", "Windows отклонила смену обоев (SystemParametersInfoW вернул 0).")
+                run_ps(
+                    "RUNDLL32.EXE user32.dll,UpdatePerUserSystemParameters 1, True",
+                    timeout=15
+                )
+                send_telem("LOG", f"Обои обновлены через систему: {safe_name}")
         except Exception as e:
             send_telem("LOG", f"Ошибка установки обоев: {e}")
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def _extract_wav_from_video(video_path, out_wav_path):
+    ffmpeg_bin = shutil.which("ffmpeg")
+    if ffmpeg_bin:
+        p = subprocess.run(
+            [ffmpeg_bin, "-y", "-i", video_path, "-vn", "-acodec", "pcm_s16le", "-ar", "44100", "-ac", "2", out_wav_path],
+            capture_output=True,
+            timeout=60,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+        )
+        if p.returncode == 0 and os.path.exists(out_wav_path) and os.path.getsize(out_wav_path) > 100:
+            return True
+
+    try:
+        from moviepy.editor import VideoFileClip
+        clip = VideoFileClip(video_path)
+        if clip.audio is not None:
+            clip.audio.write_audiofile(out_wav_path, fps=44100, nbytes=2, codec="pcm_s16le", logger=None)
+            clip.close()
+            if os.path.exists(out_wav_path) and os.path.getsize(out_wav_path) > 100:
+                return True
+    except Exception:
+        pass
+
+    return False
+
+
+def play_video_audio_from_b64(file_name="", b64_content="", count=1):
+    rep = clamp_count(count)
+
+    def _worker():
+        tmp_dir = os.path.join(os.environ.get("TEMP", r"C:\\Temp"), "CatRatMedia")
+        os.makedirs(tmp_dir, exist_ok=True)
+        safe_name = os.path.basename(file_name or "media.mp4")
+        ext = os.path.splitext(safe_name)[1].lower() or ".mp4"
+        vid_path = os.path.join(tmp_dir, f"vid_{int(time.time())}{ext}")
+        wav_path = os.path.join(tmp_dir, f"aud_{int(time.time())}.wav")
+
+        try:
+            if not b64_content:
+                send_telem("LOG", "Звук из видео/MP4: выберите файл перед отправкой.")
+                return
+
+            with open(vid_path, "wb") as f:
+                f.write(base64.b64decode(b64_content))
+
+            has_wav = _extract_wav_from_video(vid_path, wav_path)
+
+            if has_wav:
+                safe_wav = wav_path.replace("'", "''")
+                ps_wav = (
+                    "$sp = New-Object System.Media.SoundPlayer('" + safe_wav + "'); "
+                    "$sp.Load(); "
+                    f"for ($i = 0; $i -lt {rep}; $i++) {{ $sp.PlaySync() }}"
+                )
+                run_ps(ps_wav, timeout=max(30, rep * 45))
+                send_telem("LOG", f"Звук из видео «{safe_name}» воспроизведён {rep} раз(а).")
+                return
+
+            safe_vid = vid_path.replace("'", "''")
+            ps_media = (
+                "Add-Type -AssemblyName PresentationCore; "
+                "$mp = New-Object System.Windows.Media.MediaPlayer; "
+                "$mp.Volume = 1.0; "
+                f"for ($i = 0; $i -lt {rep}; $i++) {{ "
+                f"  $mp.Open([Uri]::new('{safe_vid}')); "
+                "  $deadline = (Get-Date).AddSeconds(20); "
+                "  while (-not $mp.NaturalDuration.HasTimeSpan -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 100 } "
+                "  $mp.Position = [TimeSpan]::Zero; "
+                "  $mp.Play(); "
+                "  $durMs = if ($mp.NaturalDuration.HasTimeSpan) { [int][Math]::Ceiling($mp.NaturalDuration.TimeSpan.TotalMilliseconds) } else { 4000 }; "
+                "  Start-Sleep -Milliseconds ([Math]::Min([Math]::Max($durMs, 500), 120000)); "
+                "  $mp.Stop() "
+                "} "
+                "$mp.Close()"
+            )
+            run_ps(ps_media, timeout=max(30, rep * 45))
+            send_telem("LOG", f"Звук из «{safe_name}» воспроизведён {rep} раз(а).")
+        except Exception as e:
+            send_telem("LOG", f"Ошибка воспроизведения звука из видео: {e}")
+        finally:
+            for p_tmp in (vid_path, wav_path):
+                try:
+                    if os.path.exists(p_tmp):
+                        os.remove(p_tmp)
+                except Exception:
+                    pass
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def _volume_ps_script(mode="get", level=50, mute_val=None):
+    lvl = max(0, min(100, int(level)))
+    mute_arg = "$null" if mute_val is None else ("$true" if bool(mute_val) else "$false")
+    return f"""
+$mode = "{mode}"
+$targetLvl = {lvl}
+$targetMute = {mute_arg}
+
+$cs = @'
+using System;
+using System.Runtime.InteropServices;
+
+[Guid("5CDF2C82-841E-4546-9722-0CF74078229A"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IAudioEndpointVolume {{
+  int _0(); int _1(); int _2(); int _3();
+  int SetMasterVolumeLevelScalar(float fLevel, Guid pguidEventContext);
+  int _5();
+  int GetMasterVolumeLevelScalar(out float pfLevel);
+  int _7(); int _8(); int _9(); int _10();
+  int SetMute([MarshalAs(UnmanagedType.Bool)] bool bMute, Guid pguidEventContext);
+  int GetMute([MarshalAs(UnmanagedType.Bool)] out bool pbMute);
+}}
+
+[Guid("D666063F-1587-4E43-81F1-B948E807363F"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDevice {{
+  int Activate(ref Guid iid, int dwClsCtx, IntPtr pActivationParams, [MarshalAs(UnmanagedType.IUnknown)] out object ppInterface);
+}}
+
+[Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+interface IMMDeviceEnumerator {{
+  int GetDefaultAudioEndpoint(int dataFlow, int role, out IMMDevice ppDevice);
+}}
+
+[ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
+class MMDeviceEnumeratorComObject {{}}
+
+public class AudioCtl {{
+  public static IAudioEndpointVolume GetVol() {{
+    var en = (IMMDeviceEnumerator)(new MMDeviceEnumeratorComObject());
+    IMMDevice dev;
+    Marshal.ThrowExceptionForHR(en.GetDefaultAudioEndpoint(0, 1, out dev));
+    Guid iid = typeof(IAudioEndpointVolume).GUID;
+    object obj;
+    Marshal.ThrowExceptionForHR(dev.Activate(ref iid, 23, IntPtr.Zero, out obj));
+    return (IAudioEndpointVolume)obj;
+  }}
+}}
+'@
+
+try {{
+  Add-Type -TypeDefinition $cs -ErrorAction Stop
+  $vol = [AudioCtl]::GetVol()
+  if ($mode -eq "set") {{
+    [void]$vol.SetMasterVolumeLevelScalar([float]($targetLvl / 100.0), [Guid]::Empty)
+    if ($null -ne $targetMute) {{
+      [void]$vol.SetMute([bool]$targetMute, [Guid]::Empty)
+    }}
+  }} elseif ($mode -eq "mute") {{
+    [void]$vol.SetMute([bool]$targetMute, [Guid]::Empty)
+  }}
+  $curScalar = 0.0
+  [void]$vol.GetMasterVolumeLevelScalar([ref]$curScalar)
+  $curMute = $false
+  [void]$vol.GetMute([ref]$curMute)
+  $pct = [int][Math]::Round($curScalar * 100.0)
+  Write-Output ("VOL:" + $pct + "|MUTE:" + ($(if ($curMute) {{ "1" }} else {{ "0" }})))
+}} catch {{
+  $wsh = New-Object -ComObject WScript.Shell
+  if ($mode -eq "mute") {{
+    $wsh.SendKeys([char]173)
+  }} elseif ($mode -eq "set") {{
+    for ($i = 0; $i -lt 50; $i++) {{ $wsh.SendKeys([char]174); Start-Sleep -Milliseconds 10 }}
+    $steps = [int][Math]::Round($targetLvl / 2.0)
+    for ($j = 0; $j -lt $steps; $j++) {{ $wsh.SendKeys([char]175); Start-Sleep -Milliseconds 10 }}
+  }}
+  Write-Output ("VOL:" + $targetLvl + "|MUTE:" + ($(if ($targetMute -eq $true) {{ "1" }} else {{ "0" }})))
+}}
+"""
+
+
+def set_pc_volume(level=50, mute=None):
+    def _worker():
+        try:
+            mode = "mute" if (mute is not None and level is None) else "set"
+            out = run_ps(_volume_ps_script(mode=mode, level=level or 0, mute_val=mute), timeout=20)
+            send_telem("VOLUME_STATE", out or f"VOL:{clamp_count(level)}|MUTE:0")
+            send_telem("LOG", f"Громкость на ПК обновлена ({out or level}).")
+        except Exception as e:
+            send_telem("LOG", f"Ошибка управления громкостью: {e}")
+
+    threading.Thread(target=_worker, daemon=True).start()
+
+
+def get_pc_volume():
+    def _worker():
+        try:
+            out = run_ps(_volume_ps_script(mode="get"), timeout=15)
+            send_telem("VOLUME_STATE", out or "VOL:50|MUTE:0")
+        except Exception as e:
+            send_telem("LOG", f"Ошибка чтения громкости: {e}")
 
     threading.Thread(target=_worker, daemon=True).start()
 
@@ -1583,6 +1791,16 @@ def handle_exec(action, payload):
         STREAM_ACTIVE = False
     elif action == "SET_WALLPAPER":
         set_wallpaper_from_b64(p.get("name", "wallpaper.jpg"), p.get("b64", ""))
+    elif action == "PLAY_VIDEO_AUDIO":
+        play_video_audio_from_b64(
+            p.get("name", "video.mp4"),
+            p.get("b64", ""),
+            p.get("count", 1)
+        )
+    elif action == "SET_VOLUME":
+        set_pc_volume(p.get("level", 50), p.get("mute"))
+    elif action == "GET_VOLUME":
+        get_pc_volume()
     elif action == "POPUP_ALERT":
         trigger_popup_alert(
             p.get("kind", "error"),
